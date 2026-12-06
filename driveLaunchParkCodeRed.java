@@ -28,7 +28,7 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
     static final double  TURN_STARTUP_S   = 0.6;   // time before the robot is turning at full speed
     static final double  TURN_DEG_PER_SEC = 100;   // turn rate once it's going
 
-    static final double LAUNCHER_POWER   = 0.6;
+    static final double LAUNCHER_POWER   = 0.61;
     static final double LAUNCHER_SECONDS = 8.0;
     static final double FEED_START_DELAY = 3.0;   // seconds after launcher starts
     static final double FEEDER_POWER     = -1.0;  // reversed; flip back to 1.0 if it feeds the wrong way

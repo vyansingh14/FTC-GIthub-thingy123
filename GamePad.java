@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,22 +15,31 @@ import java.util.List;
 public class GamePad extends OpMode {
 
     // ---- Tunable constants: drive ----
-    private static final double SPEED_FAST   = 1.0;
-    private static final double SPEED_NORMAL = 0.5;
-    private static final double SPEED_SLOW   = 0.25;
+    // No bumper = full speed. Hold a bumper to slow down for lining up.
+    private static final double SPEED_NORMAL        = 1.0;  // no bumper
+    private static final double SPEED_LEFT_BUMPER   = 0.5;  // hold LB
+    private static final double SPEED_RIGHT_BUMPER  = 0.25; // hold RB
+
+    // Smooth driving: how fast the drive power is allowed to change, in "power per second".
+    // 0 to full power takes 1 / ACCEL_RATE seconds (2.5 -> 0.4 s).
+    // Lower = smoother but slower to respond. Higher = snappier.
+    private static final double ACCEL_RATE = 2.5; // speeding up
+    // Slowing down is faster than speeding up, so the robot still stops quickly when you let go.
+    // Full power to stopped takes 1 / DECEL_RATE seconds (5.0 -> 0.2 s).
+    private static final double DECEL_RATE = 5.0;
 
     // ---- Tunable constants: intake ----
     // Continuous servos take power from -1.0 to 1.0. Flip the sign if the intake spins the wrong way.
-    private static final double INTAKE_SERVO_POWER = -1.0;
+    private static final double INTAKE_SERVO_POWER = 1.0;
     private static final double INTAKE_MOTOR_POWER = 1.0;
 
     // ---- Tunable constants: launcher ----
     // Feeder is a continuous servo: power from -1.0 to 1.0. Flip the sign if it spins the wrong way.
-    private static final double FEEDER_POWER = 1.0;
+    private static final double FEEDER_POWER = -1.0;
     // Launcher power, adjusted with the gamepad2 d-pad:
     // each tap of d-pad up adds LAUNCHER_STEP, each tap of d-pad down subtracts it.
     private static final double LAUNCHER_POWER_START = 0.6;  // power when the OpMode starts
-    private static final double LAUNCHER_STEP        = 0.02; // change per tap
+    private static final double LAUNCHER_STEP        = 0.01; // change per tap
     private static final double LAUNCHER_POWER_MIN   = 0.0;
     private static final double LAUNCHER_POWER_MAX   = 1.0;
 
@@ -41,14 +51,14 @@ public class GamePad extends OpMode {
     private static final double ARM_ELBOW_POWER_NORMAL = 0.3;
     private static final double ARM_ELBOW_POWER_SLOW   = 0.2;
 
-    private static final double CLAW_OPEN_POSITION   = 0.6;
-    private static final double CLAW_CLOSED_POSITION = 0.3;
+    private static final double CLAW_OPEN_POSITION   = 0.2;
+    private static final double CLAW_CLOSED_POSITION = 0.05;
 
     // Joystick values smaller than this are treated as zero, so the arm
     // doesn't creep from stick drift when the joystick is released.
     private static final double JOYSTICK_DEADZONE = 0.05;
 
-    // How far the right trigger has to be squeezed to count as a press (0.0 to 1.0).
+    // How far a trigger has to be squeezed to count as a press (0.0 to 1.0).
     private static final double TRIGGER_PRESS = 0.5;
 
     // ---- Hardware: drivetrain (gamepad1) ----
@@ -79,7 +89,6 @@ public class GamePad extends OpMode {
     private boolean intakeOn = false;
 
     // ---- Launcher state ----
-    private boolean lastFeederButton = false;
     private boolean feederOn = false;
 
     private boolean lastTrigger = false;
@@ -88,6 +97,14 @@ public class GamePad extends OpMode {
     // Y on gamepad1 swaps which end of the robot is the "front" (the launcher/arm end).
     private boolean lastY = false;
     private boolean driveReversed = false;
+
+    // ---- Smooth driving state ----
+    // The power actually being used right now for each direction. It chases the stick.
+    private double currentForward = 0.0;
+    private double currentStrafe  = 0.0;
+    private double currentRotate  = 0.0;
+    private double currentSpeedMultiplier = SPEED_NORMAL;
+    private final ElapsedTime rampTimer = new ElapsedTime();
 
     private double launcherPower = LAUNCHER_POWER_START;
     private boolean lastDpadUp = false;
@@ -214,6 +231,29 @@ public class GamePad extends OpMode {
             strafe  = -strafe;
         }
 
+        double speedMultiplier = SPEED_NORMAL;
+        if (gamepad1.left_bumper) {
+            speedMultiplier = SPEED_LEFT_BUMPER;
+        } else if (gamepad1.right_bumper) {
+            speedMultiplier = SPEED_RIGHT_BUMPER;
+        }
+
+        // Smooth acceleration and deceleration: instead of jumping straight to the stick
+        // value, each direction moves toward it a little every loop.
+        double dt = rampTimer.seconds();
+        rampTimer.reset();
+        if (dt > 0.1) dt = 0.1; // ignore one long pause (like the first loop) so it can't jump
+
+        currentForward = ramp(currentForward, forward, dt);
+        currentStrafe  = ramp(currentStrafe,  strafe,  dt);
+        currentRotate  = ramp(currentRotate,  rotate,  dt);
+        // The bumper speed change is smoothed too, so pressing LB mid-drive doesn't lurch.
+        currentSpeedMultiplier = ramp(currentSpeedMultiplier, speedMultiplier, dt);
+
+        forward = currentForward;
+        strafe  = currentStrafe;
+        rotate  = currentRotate;
+
         double frontLeftPower  = forward + strafe + rotate;
         double backLeftPower   = forward - strafe + rotate;
         double frontRightPower = forward - strafe - rotate;
@@ -231,17 +271,27 @@ public class GamePad extends OpMode {
             backRightPower  /= max;
         }
 
-        double speedMultiplier = SPEED_NORMAL;
-        if (gamepad1.left_bumper) {
-            speedMultiplier = SPEED_FAST;
-        } else if (gamepad1.right_bumper) {
-            speedMultiplier = SPEED_SLOW;
-        }
+        motorFrontLeft.setPower(frontLeftPower * currentSpeedMultiplier);
+        motorFrontRight.setPower(frontRightPower * currentSpeedMultiplier);
+        motorBackLeft.setPower(backLeftPower * currentSpeedMultiplier);
+        motorBackRight.setPower(backRightPower * currentSpeedMultiplier);
+    }
 
-        motorFrontLeft.setPower(frontLeftPower * speedMultiplier);
-        motorFrontRight.setPower(frontRightPower * speedMultiplier);
-        motorBackLeft.setPower(backLeftPower * speedMultiplier);
-        motorBackRight.setPower(backRightPower * speedMultiplier);
+    /**
+     * Moves `current` toward `target`, but by no more than the allowed rate for this loop.
+     * Uses DECEL_RATE when slowing down (getting closer to 0 or switching direction)
+     * and ACCEL_RATE when speeding up.
+     */
+    private double ramp(double current, double target, double dt) {
+        boolean slowingDown = current != 0.0
+                && (Math.abs(target) < Math.abs(current)
+                || Math.signum(target) != Math.signum(current));
+        double maxChange = (slowingDown ? DECEL_RATE : ACCEL_RATE) * dt;
+
+        double change = target - current;
+        if (change > maxChange)  change = maxChange;
+        if (change < -maxChange) change = -maxChange;
+        return current + change;
     }
 
     private void handleIntake() {
@@ -253,20 +303,32 @@ public class GamePad extends OpMode {
             intakeOn = !intakeOn;
         }
 
-        double servoPower = intakeOn ? INTAKE_SERVO_POWER : 0.0;
+        // Hold gamepad2 LEFT TRIGGER to run the whole intake backward (spit out a NECTAR).
+        // It works whether the intake is on or off. Let go and the intake goes back to
+        // what it was doing before (on or off).
+        boolean reversing = gamepad2.left_trigger > TRIGGER_PRESS;
+
+        double servoPower;
+        double motorPower;
+        if (reversing) {
+            servoPower = -INTAKE_SERVO_POWER;
+            motorPower = -INTAKE_MOTOR_POWER;
+        } else if (intakeOn) {
+            servoPower = INTAKE_SERVO_POWER;
+            motorPower = INTAKE_MOTOR_POWER;
+        } else {
+            servoPower = 0.0;
+            motorPower = 0.0;
+        }
+
         if (intakeServoLeft != null)  intakeServoLeft.setPower(servoPower);
         if (intakeServoRight != null) intakeServoRight.setPower(servoPower);
-        if (intakeMotor != null)      intakeMotor.setPower(intakeOn ? INTAKE_MOTOR_POWER : 0.0);
+        if (intakeMotor != null)      intakeMotor.setPower(motorPower);
     }
 
     private void handleLauncher() {
-        // gamepad2 Y toggles the feeder on and off. It is separate from the intake (X).
-        boolean feederPressed = gamepad2.y && !lastFeederButton;
-        lastFeederButton = gamepad2.y;
-
-        if (feederPressed) {
-            feederOn = !feederOn;
-        }
+        // HOLD gamepad2 Y to run the feeder. Let go and it stops.
+        feederOn = gamepad2.y;
 
         if (feederServo != null) {
             feederServo.setPower(isFeederRunning() ? FEEDER_POWER : 0.0);
@@ -345,7 +407,8 @@ public class GamePad extends OpMode {
         showMissingDevices();
 
         telemetry.addData("Front (Y)", driveReversed ? "LAUNCHER END" : "INTAKE END");
-        telemetry.addData("Intake (GP2 X)", intakeOn ? "ON" : "OFF");
+        telemetry.addData("Intake (GP2 X, hold LT = reverse)",
+                gamepad2.left_trigger > TRIGGER_PRESS ? "REVERSING" : (intakeOn ? "ON" : "OFF"));
 
         // Shows the power actually being sent, or MISSING if the device never loaded.
         telemetry.addData("Feeder (GP2 Y)", feederServo == null

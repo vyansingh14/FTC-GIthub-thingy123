@@ -28,13 +28,14 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
     static final double  TURN_STARTUP_S   = 0.6;   // time before the robot is turning at full speed
     static final double  TURN_DEG_PER_SEC = 100;   // turn rate once it's going
 
-    static final double LAUNCHER_POWER   = 0.61;
-    static final double LAUNCHER_SECONDS = 8.0;
+    static final double LAUNCHER_POWER   = 0.6;
+    static final double LAUNCHER_SECONDS = 12.0;
     static final double FEED_START_DELAY = 3.0;   // seconds after launcher starts
     static final double FEEDER_POWER     = -1.0;  // reversed; flip back to 1.0 if it feeds the wrong way
     static final double INTAKE_POWER     = 1.0;   // flip to -1.0 if it pushes balls out
-    static final double INTAKE_REVERSE_EVERY = 2.0;  // while shooting: every 2 s of feeding...
-    static final double INTAKE_REVERSE_FOR   = 0.5;  // ...run the intake backward for 0.5 s (unjams balls)
+    static final double INTAKE_PAUSE_EVERY = 2.0;  // while shooting: every 2 s of feeding...
+    static final double INTAKE_PAUSE_FOR   = 0.5;  // ...stop the intake for 0.5 s
+    static final double INTAKE_PAUSE_POWER = 0;    // intake stopped during those 0.5 s (never backward)
 
     private DcMotor leftFront, rightFront, leftBack, rightBack, launcherMotor, intakeMotor;
     private CRServo feederServo;
@@ -72,14 +73,14 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         waitForStart();
         if (!opModeIsActive()) return;
 
-        // ===== STEP 1: Spin launcher for 8 seconds, robot stays in place =====
+        // ===== STEP 1: Spin launcher for 12 seconds, robot stays in place =====
         //   0 s : launcher on
         //   3 s : feeder + intake on
-        //         intake runs backward for 0.5 s every 2 s (at 5 s and 7 s)
-        //   8 s : all three off
+        //         intake stops for 0.5 s every 2 s (at 5, 7, 9 and 11 s)
+        //   12 s : all three off
         launcherMotor.setPower(LAUNCHER_POWER);
         stepTimer.reset();
-        boolean feeding = false, reversing = false;
+        boolean feeding = false, pausing = false;
         while (opModeIsActive() && stepTimer.seconds() < LAUNCHER_SECONDS) {
             double now = stepTimer.seconds();
             if (!feeding && now >= FEED_START_DELAY) {
@@ -88,11 +89,11 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
             }
             if (feeding) {
                 double fed = now - FEED_START_DELAY;
-                reversing = fed >= INTAKE_REVERSE_EVERY && (fed % INTAKE_REVERSE_EVERY) < INTAKE_REVERSE_FOR;
-                intakeMotor.setPower(reversing ? -INTAKE_POWER : INTAKE_POWER);
+                pausing = fed >= INTAKE_PAUSE_EVERY && (fed % INTAKE_PAUSE_EVERY) < INTAKE_PAUSE_FOR;
+                intakeMotor.setPower(pausing ? INTAKE_PAUSE_POWER : INTAKE_POWER);
             }
             telemetry.addData("Step", !feeding ? "1 - Launcher spinning up"
-                    : reversing ? "1 - Launching + intake reversing" : "1 - Launching + feeding");
+                    : pausing ? "1 - Launching + intake paused" : "1 - Launching + feeding");
             telemetry.addData("Launcher time", "%.1f / %.1f s", stepTimer.seconds(), LAUNCHER_SECONDS);
             telemetry.update();
         }
@@ -100,22 +101,22 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         feederServo.setPower(0);
         intakeMotor.setPower(0);
 
-        // Turns + straight drives only (no strafes, no IMU). Turns use encoders; set USE_TIMED_TURNS for timed.
+        // Turns use encoders (set USE_TIMED_TURNS for timed). No IMU.
         // ===== STEP 2: Back away from the red wall 6 inches (room to turn) =====
         step("2 - Backward 6 in");
         drive(-6);
 
-        // ===== STEP 3: Turn right 95 degrees (now facing the far wall; 5 extra degrees right) =====
-        step("3 - Turn right 95");
-        turnRight(95);
+        // ===== STEP 3: Turn right 100 degrees (now facing the far wall; 10 extra degrees right) =====
+        step("3 - Turn right 100");
+        turnRight(100);
 
         // ===== STEP 4: Drive forward 32 inches (toward the far wall) =====
         step("4 - Forward 32 in");
         drive(32);
 
-        // ===== STEP 5: Turn right 90 degrees (now facing the blue wall) =====
-        step("5 - Turn right 90");
-        turnRight(90);
+        // ===== STEP 5: Turn right 95 degrees (now facing the blue wall; 5 extra degrees right) =====
+        step("5 - Turn right 95");
+        turnRight(95);
 
         // ===== STEP 6: Drive forward 90 inches (toward the blue side) =====
         step("6 - Forward 90 in");
@@ -125,20 +126,16 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         step("7 - Forward 4 in");
         drive(4);
 
-        // ===== STEP 8: Turn left 90 degrees (now facing the far wall) =====
-        step("8 - Turn left 90");
-        turnLeft(90);
+        // ===== STEP 8: Strafe left 2 inches (toward the far wall) =====
+        step("8 - Strafe left 2 in");
+        strafeLeft(2);
 
-        // ===== STEP 9: Drive forward 12 inches (into the loading zone) =====
-        step("9 - Forward 12 in");
-        drive(12);
-
-        // ===== STEP 10: Stop everything =====
+        // ===== STEP 9: Stop everything =====
         launcherMotor.setPower(0);
         intakeMotor.setPower(0);
         feederServo.setPower(0);
         stopDrive();
-        step("10 - Done");
+        step("9 - Done");
     }
 
     // ---------- Movement helpers ----------

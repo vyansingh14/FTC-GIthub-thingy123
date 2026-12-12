@@ -7,8 +7,8 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-@Autonomous(name = "driveLaunchParkCodeRed", group = "Auto")
-public class driveLaunchParkCodeRed extends LinearOpMode {
+@Autonomous(name = "driveLaunchParkCode", group = "Auto")
+public class driveLaunchParkCode extends LinearOpMode {
 
     // ---- Tune these to your robot ----
     static final double COUNTS_PER_MOTOR_REV  = 537.7;        // goBILDA 5203 312 RPM. REV HD 20:1 = 560, Core Hex = 288
@@ -178,7 +178,7 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         double firstDone = -1;
         while (opModeIsActive() && stepTimer.seconds() < timeoutS
                 && (leftFront.isBusy() || rightFront.isBusy()
-                    || leftBack.isBusy() || rightBack.isBusy())) {
+                || leftBack.isBusy() || rightBack.isBusy())) {
             boolean anyDone = !leftFront.isBusy() || !rightFront.isBusy()
                     || !leftBack.isBusy() || !rightBack.isBusy();
             if (anyDone && firstDone < 0) firstDone = stepTimer.seconds();
@@ -200,7 +200,7 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
             int t = (int) Math.round(arc * COUNTS_PER_INCH);
             int s = degrees > 0 ? 1 : -1;   // left turn: left wheels back, right wheels forward
             int[] before = {leftFront.getCurrentPosition(), rightFront.getCurrentPosition(),
-                            leftBack.getCurrentPosition(), rightBack.getCurrentPosition()};
+                    leftBack.getCurrentPosition(), rightBack.getCurrentPosition()};
             runToPosition(-s * t, s * t, -s * t, s * t, arc, TURN_SPEED);
             lastTurn = String.format("%.0f deg: target %d per wheel, moved FL %d FR %d BL %d BR %d",
                     degrees, t,

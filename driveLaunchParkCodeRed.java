@@ -18,7 +18,8 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
             (COUNTS_PER_MOTOR_REV * DRIVE_GEAR_REDUCTION) / (WHEEL_DIAMETER_INCHES * Math.PI);
     static final double STRAFE_CORRECTION = 1.1;  // mecanum wheels slip sideways; raise if strafes come up short
 
-    static final double DRIVE_SPEED    = 0.5;
+    static final double DRIVE_SPEED    = 0.8;
+    static final double SETTLE_S       = 0.4;   // max wait for the last wheels once one wheel has arrived
     // ---- Turning (no IMU) ----
     // Encoder turns by default: each wheel drives an exact count, so the angle doesn't change with the battery.
     static final boolean USE_TIMED_TURNS  = false;
@@ -28,18 +29,18 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
     static final double  TURN_STARTUP_S   = 0.6;   // time before the robot is turning at full speed
     static final double  TURN_DEG_PER_SEC = 100;   // turn rate once it's going
 
-    static final double LAUNCHER_POWER   = 0.6;
-    static final double LAUNCHER_SECONDS = 12.0;
+    static final double LAUNCHER_POWER   = 0.56;
+    static final double LAUNCHER_SECONDS = 10.0;
     static final double FEED_START_DELAY = 3.0;   // seconds after launcher starts
     static final double FEEDER_POWER     = -1.0;  // reversed; flip back to 1.0 if it feeds the wrong way
+    static final double FEEDER_RUN_S     = 1.0;   // feeder servo runs 1 s...
+    static final double FEEDER_PAUSE_S   = 1.0;   // ...then pauses 1 s, repeating while shooting
     static final double INTAKE_POWER     = 1.0;   // flip to -1.0 if it pushes balls out
-    static final double INTAKE_PAUSE_EVERY = 2.0;  // while shooting: every 2 s of feeding...
-    static final double INTAKE_PAUSE_FOR   = 0.5;  // ...stop the intake for 0.5 s
-    static final double INTAKE_PAUSE_POWER = 0;    // intake stopped during those 0.5 s (never backward)
 
     private DcMotor leftFront, rightFront, leftBack, rightBack, launcherMotor, intakeMotor;
     private CRServo feederServo;
     private final ElapsedTime stepTimer = new ElapsedTime();
+    private final ElapsedTime matchTimer = new ElapsedTime();   // time since Start, shown on the Driver Station
     private String lastTurn = "none yet";   // shown on the Driver Station to help tune turns
 
     @Override
@@ -72,28 +73,30 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         telemetry.update();
         waitForStart();
         if (!opModeIsActive()) return;
+        matchTimer.reset();
 
-        // ===== STEP 1: Spin launcher for 12 seconds, robot stays in place =====
+        // ===== STEP 1: Spin launcher for 10 seconds, robot stays in place =====
         //   0 s : launcher on
         //   3 s : feeder + intake on
-        //         intake stops for 0.5 s every 2 s (at 5, 7, 9 and 11 s)
-        //   12 s : all three off
+        //   8 s : all three off
         launcherMotor.setPower(LAUNCHER_POWER);
         stepTimer.reset();
-        boolean feeding = false, pausing = false;
+        boolean feeding = false;
+        boolean servoPaused = false;
         while (opModeIsActive() && stepTimer.seconds() < LAUNCHER_SECONDS) {
-            double now = stepTimer.seconds();
-            if (!feeding && now >= FEED_START_DELAY) {
-                feederServo.setPower(FEEDER_POWER);
+            double t = stepTimer.seconds();
+            if (!feeding && t >= FEED_START_DELAY) {
+                intakeMotor.setPower(INTAKE_POWER);
                 feeding = true;
             }
             if (feeding) {
-                double fed = now - FEED_START_DELAY;
-                pausing = fed >= INTAKE_PAUSE_EVERY && (fed % INTAKE_PAUSE_EVERY) < INTAKE_PAUSE_FOR;
-                intakeMotor.setPower(pausing ? INTAKE_PAUSE_POWER : INTAKE_POWER);
+                // Feeder servo: run FEEDER_RUN_S, pause FEEDER_PAUSE_S, repeat (intake keeps running)
+                double cycle = (t - FEED_START_DELAY) % (FEEDER_RUN_S + FEEDER_PAUSE_S);
+                servoPaused = cycle >= FEEDER_RUN_S;
+                feederServo.setPower(servoPaused ? 0 : FEEDER_POWER);
             }
             telemetry.addData("Step", !feeding ? "1 - Launcher spinning up"
-                    : pausing ? "1 - Launching + intake paused" : "1 - Launching + feeding");
+                    : servoPaused ? "1 - Launching (feeder paused)" : "1 - Launching + feeding");
             telemetry.addData("Launcher time", "%.1f / %.1f s", stepTimer.seconds(), LAUNCHER_SECONDS);
             telemetry.update();
         }
@@ -106,17 +109,17 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         step("2 - Backward 6 in");
         drive(-6);
 
-        // ===== STEP 3: Turn right 100 degrees (now facing the far wall; 10 extra degrees right) =====
-        step("3 - Turn right 100");
-        turnRight(100);
+        // ===== STEP 3: Turn right 105 degrees (now facing the far wall; 15 extra degrees right) =====
+        step("3 - Turn right 105");
+        turnRight(105);
 
         // ===== STEP 4: Drive forward 32 inches (toward the far wall) =====
         step("4 - Forward 32 in");
         drive(32);
 
-        // ===== STEP 5: Turn right 95 degrees (now facing the blue wall; 5 extra degrees right) =====
-        step("5 - Turn right 95");
-        turnRight(95);
+        // ===== STEP 5: Turn right 80 degrees (now facing the blue wall) =====
+        step("5 - Turn right 80");
+        turnRight(80);
 
         // ===== STEP 6: Drive forward 90 inches (toward the blue side) =====
         step("6 - Forward 90 in");
@@ -126,9 +129,9 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
         step("7 - Forward 4 in");
         drive(4);
 
-        // ===== STEP 8: Strafe left 2 inches (toward the far wall) =====
-        step("8 - Strafe left 2 in");
-        strafeLeft(2);
+        // ===== STEP 8: Strafe left 11 inches (toward the far wall) =====
+        step("8 - Strafe left 11 in");
+        strafeLeft(11);
 
         // ===== STEP 9: Stop everything =====
         launcherMotor.setPower(0);
@@ -169,11 +172,17 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
 
         double timeoutS = 2.0 + inches / 10.0;  // scales with distance
         stepTimer.reset();
-        // Keep going until every wheel reaches its target (or time runs out).
-        // Stopping when the first wheel arrives cut turns short.
+        // Keep going until every wheel reaches its target, but once the first wheel
+        // arrives give the others at most SETTLE_S more. A wheel that never quite
+        // settles used to hold the robot here until the timeout, eating match time.
+        double firstDone = -1;
         while (opModeIsActive() && stepTimer.seconds() < timeoutS
                 && (leftFront.isBusy() || rightFront.isBusy()
                     || leftBack.isBusy() || rightBack.isBusy())) {
+            boolean anyDone = !leftFront.isBusy() || !rightFront.isBusy()
+                    || !leftBack.isBusy() || !rightBack.isBusy();
+            if (anyDone && firstDone < 0) firstDone = stepTimer.seconds();
+            if (firstDone >= 0 && stepTimer.seconds() - firstDone > SETTLE_S) break;
             telemetry.addData("LF / RF", "%d / %d", leftFront.getCurrentPosition(), rightFront.getCurrentPosition());
             telemetry.addData("LB / RB", "%d / %d", leftBack.getCurrentPosition(), rightBack.getCurrentPosition());
             telemetry.update();
@@ -227,6 +236,7 @@ public class driveLaunchParkCodeRed extends LinearOpMode {
 
     private void step(String name) {
         telemetry.addData("Step", name);
+        telemetry.addData("Time since Start", "%.1f s (autonomous ends at 30)", matchTimer.seconds());
         telemetry.addData("Last turn", lastTurn);
         telemetry.update();
     }
